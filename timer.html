@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Stopwatch & Timer</title>
+
+<style>
+:root {
+	--bg: #ffffff;
+	--fg: #111111;
+	--muted: #888888;
+	--line: #e5e5e5;
+	--panel: #f5f5f5;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+body.dark {
+	--bg: #000000;
+	--fg: #ffffff;
+	--muted: #888888;
+	--line: #292929;
+	--panel: #111111;
+}
+
+html, body {
+	margin: 0;
+	width: 100%;
+	height: 100%;
+	overflow: hidden;
+	background: var(--bg);
+	color: var(--fg);
+	font-family: Arial, Helvetica, sans-serif;
+	transition: background .2s, color .2s;
+}
+
+.window {
+	position: relative;
+	width: 100%;
+	height: 100%;
+	min-width: 230px;
+	min-height: 170px;
+	padding: 22px;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	background: var(--bg);
+	overflow: auto;
+	resize: both;
+}
+
+.top {
+	position: absolute;
+	top: 20px;
+	left: 22px;
+	right: 22px;
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+}
+
+.brand {
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: 2px;
+	opacity: .55;
+}
+
+.mode {
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: 2px;
+	color: var(--muted);
+}
+
+.clock {
+	font-size: clamp(38px, 12vw, 110px);
+	font-weight: 300;
+	letter-spacing: -5px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	line-height: 1.2;
+	text-align: center;
+}
+
+.milliseconds {
+	font-size: .38em;
+	color: var(--muted);
+	letter-spacing: -1px;
+}
+
+.separator {
+	color: var(--muted);
+	opacity: .5;
+}
+
+.state {
+	margin-top: 25px;
+	width: 34px;
+	height: 3px;
+	background: var(--fg);
+	border-radius: 5px;
+	opacity: .7;
+	transition: width .2s, opacity .2s;
+}
+
+.state.running {
+	width: 65px;
+	opacity: 1;
+}
+
+.state.finished {
+	background: #888888;
+	width: 65px;
+}
+
+.footer {
+	position: absolute;
+	bottom: 18px;
+	left: 22px;
+	right: 22px;
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	color: var(--muted);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+}
+
+.footer span {
+	opacity: .65;
+}
+
+@media (max-width: 400px) {
+	.window {
+		padding: 12px;
+	}
+
+	.clock {
+		letter-spacing: -2px;
+	}
+
+	.top, .footer {
+		left: 14px;
+		right: 14px;
+	}
+}
+</style>
+</head>
+
+<body>
+
+<div class="window" id="window">
+
+	<div class="top">
+		<div class="brand">TIME</div>
+		<div class="mode" id="mode">STOPWATCH</div>
+	</div>
+
+	<div class="clock" id="clock">
+		00:00<span class="milliseconds">.00</span>
+	</div>
+
+	<div class="state" id="state"></div>
+
+	<div class="footer">
+		<span id="status">READY</span>
+		<span id="themeLabel">LIGHT</span>
+	</div>
+
+</div>
+
+<script>
+(() => {
+	"use strict";
+
+	const clock = document.getElementById("clock");
+	const modeLabel = document.getElementById("mode");
+	const stateIndicator = document.getElementById("state");
+	const statusLabel = document.getElementById("status");
+	const themeLabel = document.getElementById("themeLabel");
+
+	let mode = "stopwatch";
+	let running = false;
+	let dark = false;
+
+	let stopwatchElapsed = 0;
+	let stopwatchStart = 0;
+
+	let timerDuration = 300000;
+	let timerRemaining = timerDuration;
+	let timerStart = 0;
+
+	let animationFrame = null;
+	let inputDigits = "";
+
+	const pad = (n, length = 2) =>
+		String(n).padStart(length, "0");
+
+	function formatTime(ms, showMilliseconds = true) {
+		ms = Math.max(0, ms);
+
+		const totalCentiseconds = Math.floor(ms / 10);
+		const centiseconds = totalCentiseconds % 100;
+		const totalSeconds = Math.floor(totalCentiseconds / 100);
+
+		const seconds = totalSeconds % 60;
+		const minutes = Math.floor(totalSeconds / 60) % 60;
+		const hours = Math.floor(totalSeconds / 360000);
+
+		const totalMinutes = Math.floor(totalSeconds / 60);
+
+		let result;
+
+		if (totalMinutes >= 60 || mode === "timer" && hours > 0) {
+			result =
+				pad(hours) + ":" +
+				pad(minutes) + ":" +
+				pad(seconds);
+		} else {
+			result =
+				pad(totalMinutes) + ":" +
+				pad(seconds);
+		}
+
+		if (showMilliseconds) {
+			result += '<span class="milliseconds">.' +
+				pad(centiseconds) + '</span>';
+		}
+
+		return result;
+	}
+
+	function getStopwatchTime() {
+		return running
+			? stopwatchElapsed + (performance.now() - stopwatchStart)
+			: stopwatchElapsed;
+	}
+
+	function getTimerTime() {
+		if (!running) return timerRemaining;
+
+		return Math.max(
+			0,
+			timerRemaining - (performance.now() - timerStart)
+		);
+	}
+
+	function update() {
+		if (mode === "stopwatch") {
+			clock.innerHTML = formatTime(getStopwatchTime());
+		} else {
+			clock.innerHTML = formatTime(getTimerTime(), false);
+		}
+
+		if (running && mode === "timer" && getTimerTime() <= 0) {
+			running = false;
+			timerRemaining = 0;
+			statusLabel.textContent = "FINISHED";
+			updateIndicator();
+			clock.innerHTML = formatTime(0, false);
+			return;
+		}
+
+		animationFrame = requestAnimationFrame(update);
+	}
+
+	function updateIndicator() {
+		stateIndicator.classList.toggle("running", running);
+		stateIndicator.classList.toggle(
+			"finished",
+			mode === "timer" && timerRemaining <= 0
+		);
+
+		if (running) {
+			statusLabel.textContent = "RUNNING";
+		} else if (mode === "timer" && timerRemaining <= 0) {
+			statusLabel.textContent = "FINISHED";
+		} else {
+			statusLabel.textContent = "READY";
+		}
+	}
+
+	function start() {
+		if (running) return;
+
+		if (mode === "timer" && timerRemaining <= 0) {
+			return;
+		}
+
+		running = true;
+
+		if (mode === "stopwatch") {
+			stopwatchStart = performance.now();
+		} else {
+			timerStart = performance.now();
+		}
+
+		updateIndicator();
+	}
+
+	function pause() {
+		if (!running) return;
+
+		if (mode === "stopwatch") {
+			stopwatchElapsed = getStopwatchTime();
+		} else {
+			timerRemaining = getTimerTime();
+		}
+
+		running = false;
+		updateIndicator();
+	}
+
+	function toggleRunning() {
+		if (running) {
+			pause();
+		} else {
+			start();
+		}
+	}
+
+	function reset() {
+		running = false;
+
+		if (mode === "stopwatch") {
+			stopwatchElapsed = 0;
+			stopwatchStart = 0;
+		} else {
+			timerRemaining = timerDuration;
+			timerStart = 0;
+		}
+
+		updateIndicator();
+		render();
+	}
+
+	function switchMode() {
+		if (running) pause();
+
+		mode = mode === "stopwatch" ? "timer" : "stopwatch";
+
+		inputDigits = "";
+
+		modeLabel.textContent =
+			mode === "stopwatch" ? "STOPWATCH" : "TIMER";
+
+		reset();
+	}
+
+	function toggleTheme() {
+		dark = !dark;
+
+		document.body.classList.toggle("dark", dark);
+
+		themeLabel.textContent = dark ? "DARK" : "LIGHT";
+	}
+
+	function render() {
+		if (mode === "stopwatch") {
+			clock.innerHTML = formatTime(stopwatchElapsed);
+		} else {
+			clock.innerHTML = formatTime(timerRemaining, false);
+		}
+
+		updateIndicator();
+	}
+
+	function setTimerFromDigits() {
+		if (!inputDigits) return;
+
+		const digits = inputDigits.padStart(6, "0");
+
+		const hours = Number(digits.slice(0, 2));
+		const minutes = Number(digits.slice(2, 4));
+		const seconds = Number(digits.slice(4, 6));
+
+		const total = (
+			hours * 3600 +
+			minutes * 60 +
+			seconds
+		) * 1000;
+
+		timerDuration = total;
+		timerRemaining = total;
+
+		render();
+	}
+
+	function adjustTimer(amount) {
+		if (mode !== "timer") return;
+
+		if (running) pause();
+
+		timerDuration = Math.max(
+			0,
+			Math.min(359999000, timerDuration + amount)
+		);
+
+		timerRemaining = timerDuration;
+		inputDigits = "";
+
+		render();
+	}
+
+	document.addEventListener("keydown", (event) => {
+		if (
+			event.ctrlKey ||
+			event.altKey ||
+			event.metaKey ||
+			event.repeat
+		) return;
+
+		const key = event.key.toLowerCase();
+
+		if (key === " " || key === "enter") {
+			event.preventDefault();
+			toggleRunning();
+			return;
+		}
+
+		if (key === "r") {
+			reset();
+			return;
+		}
+
+		if (key === "m" || key === "tab") {
+			if (key === "tab") event.preventDefault();
+			switchMode();
+			return;
+		}
+
+		if (key === "d") {
+			toggleTheme();
+			return;
+		}
+
+		if (mode === "timer") {
+			if (/^[0-9]$/.test(key)) {
+				if (running) pause();
+
+				inputDigits += key;
+
+				if (inputDigits.length > 6) {
+					inputDigits = inputDigits.slice(-6);
+				}
+
+				setTimerFromDigits();
+				return;
+			}
+
+			if (key === "backspace") {
+				inputDigits = inputDigits.slice(0, -1);
+				setTimerFromDigits();
+				return;
+			}
+
+			if (key === "arrowup") {
+				adjustTimer(60000);
+				return;
+			}
+
+			if (key === "arrowdown") {
+				adjustTimer(-60000);
+				return;
+			}
+
+			if (key === "arrowright") {
+				adjustTimer(1000);
+				return;
+			}
+
+			if (key === "arrowleft") {
+				adjustTimer(-1000);
+				return;
+			}
+		}
+	});
+
+	document.addEventListener("visibilitychange", () => {
+		if (!document.hidden && running) {
+			updateIndicator();
+		}
+	});
+
+	if (animationFrame !== null) {
+		cancelAnimationFrame(animationFrame);
+	}
+
+	render();
+	update();
+})();
+</script>
+
+</body>
+</html>
